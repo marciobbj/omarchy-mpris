@@ -3,6 +3,7 @@ import Quickshell
 import qs.Commons
 import qs.Ui
 import "BarGeometry.js" as BarGeometry
+import "LabelScroll.js" as LabelScroll
 
 BarWidget {
   id: root
@@ -11,6 +12,8 @@ BarWidget {
   readonly property var mediaService: bar && bar.shell ? bar.shell.serviceFor("crmne.mpris") : null
   readonly property var activePlayer: mediaService ? mediaService.activePlayer : null
   readonly property bool hasMedia: mediaService ? mediaService.hasMedia : false
+  readonly property bool isPlaying: !!(activePlayer && activePlayer.isPlaying)
+  readonly property bool acceptsUnderFullscreen: true
   readonly property string title: mediaService ? mediaService.title : ""
   readonly property string artist: mediaService ? mediaService.artist : ""
   readonly property string album: mediaService ? mediaService.album : ""
@@ -19,6 +22,7 @@ BarWidget {
   readonly property bool showControls: setting("showControls", true) === true
   readonly property bool showAlbumArt: setting("showAlbumArt", true) === true
   readonly property bool adaptiveLayout: setting("adaptiveLayout", true) === true
+  readonly property bool scrollLabel: setting("scrollLabel", true) === true
   readonly property int maxCharacters: Math.max(10, Math.min(120, Number(setting("maxCharacters", 48))))
   readonly property int maxLabelWidth: Math.max(80, Number(setting("maxLabelWidth", 300)))
   readonly property int configuredArtSize: Math.max(12, Number(setting("albumArtSize", 18)))
@@ -27,7 +31,7 @@ BarWidget {
     if (showArtist && artist && title) return artist + " — " + title
     return title || artist
   }
-  readonly property string displayText: limitCharacters(fullDisplayText, maxCharacters)
+  readonly property string displayText: LabelScroll.formatDisplayText(fullDisplayText, scrollLabel, maxCharacters)
   readonly property string tooltipText: {
     var text = fullDisplayText
     if (album) text += (text ? "\n" : "") + album
@@ -48,6 +52,21 @@ BarWidget {
   readonly property bool labelVisible: !vertical && displayText !== ""
     && (adaptiveStage <= 3 || (adaptiveStage === 4 && !showControls && !showAlbumArt))
   readonly property int effectiveLabelWidth: calculateEffectiveLabelWidth()
+  readonly property int scrollDistance: LabelScroll.overflowDistance(label.implicitWidth, labelClip.width)
+  readonly property int scrollSlideDuration: LabelScroll.slideDuration(scrollDistance, 32, 1200)
+  readonly property int scrollPauseDuration: 1500
+  readonly property bool shouldScroll: LabelScroll.shouldScroll({
+    enabled: scrollLabel,
+    overflow: scrollDistance,
+    isPlaying: isPlaying,
+    labelVisible: labelVisible,
+    widgetVisible: visible,
+    vertical: vertical,
+    barHidden: !!(bar && bar.barHidden),
+    underFullscreen: underFullscreen,
+    sessionLocked: !!(bar && bar.sessionLocked),
+    reduceMotion: Style.reduceMotion
+  })
 
   property bool settingsOpen: false
   readonly property bool opened: settingsOpen
@@ -76,6 +95,17 @@ BarWidget {
   }
 
   onBarChanged: Qt.callLater(refreshAdaptiveWidthBudget)
+  onShouldScrollChanged: syncScroll()
+  onScrollDistanceChanged: if (shouldScroll) syncScroll()
+  onDisplayTextChanged: if (shouldScroll) syncScroll()
+  Component.onCompleted: syncScroll()
+
+  function syncScroll() {
+    if (!label || !scrollAnim) return
+    scrollAnim.stop()
+    label.x = 0
+    if (shouldScroll) scrollAnim.start()
+  }
 
   function previous() {
     if (mediaService) mediaService.previous()
@@ -94,10 +124,7 @@ BarWidget {
   }
 
   function limitCharacters(text, maximum) {
-    var value = String(text || "")
-    var limit = Math.max(1, Number(maximum) || 1)
-    if (value.length <= limit) return value
-    return value.slice(0, Math.max(1, limit - 1)).trim() + "…"
+    return LabelScroll.formatDisplayText(text, false, maximum)
   }
 
   function widthFor(buttonCount, includeArt, includeLabel, labelWidth) {
@@ -276,18 +303,42 @@ BarWidget {
 
       Text {
         id: label
-        anchors.left: parent.left
-        anchors.right: parent.right
+        x: 0
+        width: root.shouldScroll ? Math.ceil(implicitWidth) : labelClip.width
         anchors.verticalCenter: parent.verticalCenter
         text: root.displayText
         textFormat: Text.PlainText
         color: root.bar ? root.bar.barForeground : Color.foreground
-        opacity: root.activePlayer && root.activePlayer.isPlaying ? 0.92 : 0.58
+        opacity: root.isPlaying ? 0.92 : 0.58
         font.family: root.bar ? root.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.body
-        elide: Text.ElideRight
+        elide: root.shouldScroll ? Text.ElideNone : Text.ElideRight
 
         Behavior on opacity { NumberAnimation { duration: 140 } }
+
+        SequentialAnimation {
+          id: scrollAnim
+          loops: Animation.Infinite
+
+          PauseAnimation { duration: Style.duration(root.scrollPauseDuration) }
+          NumberAnimation {
+            target: label
+            property: "x"
+            from: 0
+            to: -root.scrollDistance
+            duration: Style.duration(root.scrollSlideDuration)
+            easing.type: Easing.Linear
+          }
+          PauseAnimation { duration: Style.duration(root.scrollPauseDuration) }
+          NumberAnimation {
+            target: label
+            property: "x"
+            from: -root.scrollDistance
+            to: 0
+            duration: Style.duration(root.scrollSlideDuration)
+            easing.type: Easing.Linear
+          }
+        }
       }
 
       MouseArea {
@@ -349,6 +400,8 @@ BarWidget {
         minimum: 10
         maximum: 120
         step: 1
+        enabled: !root.scrollLabel
+        opacity: enabled ? 1.0 : 0.45
         currentValue: Number(root.setting("maxCharacters", 48))
         onPreviewed: function(value) { root.previewSetting("maxCharacters", Math.round(value)) }
         onCommitted: function(value) { root.saveSetting("maxCharacters", Math.round(value)) }
@@ -374,6 +427,17 @@ BarWidget {
         currentValue: Number(root.setting("albumArtSize", 18))
         onPreviewed: function(value) { root.previewSetting("albumArtSize", Math.round(value)) }
         onCommitted: function(value) { root.saveSetting("albumArtSize", Math.round(value)) }
+      }
+
+      Toggle {
+        width: parent.width
+        label: "Scroll long labels"
+        description: "Slide overflowing track titles back and forth inside the label width."
+        checked: root.scrollLabel
+        foreground: root.bar ? root.bar.foreground : Color.foreground
+        accent: Color.accent
+        fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+        onClicked: root.saveSetting("scrollLabel", !root.scrollLabel)
       }
 
       Toggle {

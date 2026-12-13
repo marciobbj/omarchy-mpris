@@ -26,6 +26,7 @@
       "albumArtSize": 18,
       "maxCharacters": 48,
       "maxLabelWidth": 300,
+      "scrollLabel": true,
       "showAlbumArt": true,
       "showControls": true,
       "showArtist": true
@@ -67,6 +68,13 @@
         "max": 600,
         "step": 10,
         "defaultValue": 300
+      },
+      {
+        "key": "scrollLabel",
+        "type": "boolean",
+        "label": "Scroll long labels",
+        "description": "Slide overflowing artist/title text back and forth inside the label width.",
+        "defaultValue": true
       },
       {
         "key": "showControls",

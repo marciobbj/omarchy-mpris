@@ -63,8 +63,8 @@ the previous track. Scrolling anywhere over the controls changes track.
 Right-click any part of the widget to open its appearance panel.
 
 The appearance panel and Omarchy bar settings expose adaptive layout,
-transport controls, album artwork, artist visibility, album-art size, label
-width, and a maximum artist/title character count.
+scrolling long labels, transport controls, album artwork, artist visibility,
+album-art size, label width, and a maximum artist/title character count.
 
 ## Validation
 
